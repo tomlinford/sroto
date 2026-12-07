@@ -19,11 +19,12 @@ func TestPopulateExamplesUpToDate(t *testing.T) {
 	sources := []struct {
 		doc     string
 		pattern string
+		fix     string
 	}{
-		{"../README.md", "(?s)```[^\\n]+\\n// filename: ([^\\n]+)\n\n(([^`]|`[^`])+)```"},
-		{"../README.md", "(?s)```nickel\\n# filename: ([^\\n]+\\.ncl)\n\n(([^`]|`[^`])+)```"},
-		{"../NICKEL.md", "(?s)```nickel\\n# filename: ([^\\n]+\\.ncl)\n\n(([^`]|`[^`])+)```"},
-		{"../NICKEL.md", "(?s)```protobuf\\n// filename: ([^\\n]+\\.proto)\n\n(([^`]|`[^`])+)```"},
+		{"../README.md", "(?s)```[^\\n]+\\n// filename: ([^\\n]+)\n\n(([^`]|`[^`])+)```", "re-run go generate"},
+		{"../README.md", "(?s)```nickel\\n# filename: ([^\\n]+\\.ncl)\n\n(([^`]|`[^`])+)```", "re-run go generate"},
+		{"../NICKEL.md", "(?s)```nickel\\n# filename: ([^\\n]+\\.ncl)\n\n(([^`]|`[^`])+)```", "re-run go generate"},
+		{"../NICKEL.md", "(?s)```protobuf\\n// filename: ([^\\n]+\\.proto)\n\n(([^`]|`[^`])+)```", "copy the .proto file's contents into the NICKEL.md block"},
 	}
 	for _, src := range sources {
 		fileData, err := os.ReadFile(src.doc)
@@ -39,8 +40,8 @@ func TestPopulateExamplesUpToDate(t *testing.T) {
 				t.Error(err)
 			} else if !bytes.Equal(b, arr[2]) {
 				t.Errorf(
-					"%s: output for %q doesn't match\nwant: %q\ngot:  %q\n(re-run go generate)",
-					src.doc, arr[1], arr[2], b)
+					"%s: output for %q doesn't match\nwant: %q\ngot:  %q\n(%s)",
+					src.doc, arr[1], arr[2], b, src.fix)
 			}
 		}
 	}
@@ -64,6 +65,11 @@ func TestExamples(t *testing.T) {
 			}
 			if len(files) == 0 {
 				t.Skipf("no %s files found", tc.name)
+			}
+			if tc.name == "Nickel" {
+				if _, err := exec.LookPath("nickel"); err != nil {
+					t.Skip("nickel CLI not installed")
+				}
 			}
 
 			// Process each file individually so we can see which one fails
@@ -105,6 +111,9 @@ func TestExamples(t *testing.T) {
 
 func TestNickelJsonnetParity(t *testing.T) {
 	// Verify that matching .ncl and .jsonnet files produce identical .proto output
+	if _, err := exec.LookPath("nickel"); err != nil {
+		t.Skip("nickel CLI not installed")
+	}
 	jsonnetFiles, err := filepath.Glob("*.jsonnet")
 	if err != nil {
 		t.Fatal(err)

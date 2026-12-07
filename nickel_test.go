@@ -1,6 +1,7 @@
 package sroto_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -475,5 +476,119 @@ sroto.File "ignored.proto" "local" {} []
 
 	if _, err := os.Stat(filepath.Join("out", "from_local_lib.proto")); err != nil {
 		t.Errorf("local sroto.ncl was not used: %v", err)
+	}
+}
+
+func TestNickelImportPathEnvTakesPrecedence(t *testing.T) {
+	// A sroto.ncl found through the user's NICKEL_IMPORT_PATH must also win
+	// over the embedded copy.
+	if _, err := exec.LookPath("nickel"); err != nil {
+		t.Skip("nickel CLI not installed")
+	}
+
+	vendorDir := t.TempDir()
+	localLib := `{
+  File = fun file_name file_package definitions file_options => {
+    name = "from_env_lib.proto",
+    package = file_package,
+  },
+}
+`
+	if err := os.WriteFile(filepath.Join(vendorDir, "sroto.ncl"), []byte(localLib), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NICKEL_IMPORT_PATH", vendorDir)
+
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll(filepath.Join("a", "b"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	nickelFile := filepath.Join("a", "b", "env.ncl")
+	content := `let sroto = import "sroto.ncl" in
+sroto.File "ignored.proto" "env" {} []
+`
+	if err := os.WriteFile(nickelFile, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	sroto.RunSrotoc([]string{nickelFile, "--proto_out=out"})
+
+	if _, err := os.Stat(filepath.Join("out", "from_env_lib.proto")); err != nil {
+		t.Errorf("sroto.ncl from NICKEL_IMPORT_PATH was not used: %v", err)
+	}
+}
+
+func TestNickelEmbeddedLibraryErrorPath(t *testing.T) {
+	// Errors raised inside the embedded sroto.ncl shouldn't cite the temp
+	// dir, which is deleted before the user can look at it.
+	if _, err := exec.LookPath("nickel"); err != nil {
+		t.Skip("nickel CLI not installed")
+	}
+
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll(filepath.Join("a", "b"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	nickelFile := filepath.Join("a", "b", "missing_opts.ncl")
+	// Message is missing its trailing options array.
+	content := `let sroto = import "sroto.ncl" in
+sroto.File "test.proto" "test" {
+  TestMessage = sroto.Message {
+    id = sroto.Int64Field 1 [],
+  },
+} []
+`
+	if err := os.WriteFile(nickelFile, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() {
+		r := recover()
+		if r == nil {
+			t.Fatal("expected panic for missing options array")
+		}
+		msg := fmt.Sprint(r)
+		if !strings.Contains(msg, "<embedded in srotoc>") {
+			t.Errorf("error doesn't name the embedded library:\n%s", msg)
+		}
+		if strings.Contains(msg, "sroto-ncl-") {
+			t.Errorf("error cites the deleted temp dir:\n%s", msg)
+		}
+	}()
+	sroto.RunSrotoc([]string{nickelFile, "--proto_out=out"})
+}
+
+func TestNickelUnwritableTempDir(t *testing.T) {
+	// If the embedded copy can't be written, a project with its own
+	// sroto.ncl must keep working.
+	if _, err := exec.LookPath("nickel"); err != nil {
+		t.Skip("nickel CLI not installed")
+	}
+
+	dir := t.TempDir()
+	t.Chdir(dir)
+	lib, err := sroto.NickelSources.ReadFile("sroto.ncl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("sroto.ncl", lib, 0644); err != nil {
+		t.Fatal(err)
+	}
+	content := `let sroto = import "sroto.ncl" in
+sroto.File "test.proto" "test" {
+  TestMessage = sroto.Message {
+    id = sroto.Int64Field 1 [],
+  } [],
+} []
+`
+	if err := os.WriteFile("test.ncl", []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", filepath.Join(dir, "does", "not", "exist"))
+
+	sroto.RunSrotoc([]string{"test.ncl", "--proto_out=out"})
+
+	if _, err := os.Stat(filepath.Join("out", "test.proto")); err != nil {
+		t.Errorf("expected proto file not created: %v", err)
 	}
 }

@@ -103,7 +103,7 @@ sroto.File "example.proto" "example" {
 } []
 ```
 
-If you leave it off, the constructor returns a function instead of a record, and `srotoc` fails with `error: non serializable term` pointing into `sroto.ncl`. See [Adding Options](#adding-options) for what goes in the array.
+If you leave it off, the constructor returns a function instead of a record, and `srotoc` fails with an error pointing into `sroto.ncl`: `dynamic type error` ("this expression has type Function, but Record was expected") for most constructors, or `non serializable term` when it's `File` that is missing its array. See [Adding Options](#adding-options) for what goes in the array.
 
 ### File Constructor
 
@@ -900,18 +900,21 @@ Install the Nickel CLI:
 cargo install nickel-lang-cli
 ```
 
-### "non serializable term" in sroto.ncl
+### "dynamic type error" or "non serializable term" in sroto.ncl
 
-A constructor is missing its trailing options array, so Nickel tried to export a function. Add `[]` after the constructor's last argument. See [Options are required](#options-are-required).
+If the error points into `sroto.ncl` and mentions `has type Function, but Record was expected`, or says `non serializable term`, a constructor is missing its trailing options array, so sroto was handed a function where it expected a definition. Add `[]` after the constructor's last argument. See [Options are required](#options-are-required).
 
 ### Import errors
 
-`srotoc` ships its own copy of `sroto.ncl`, so `import "sroto.ncl"` needs no setup. `srotoc` looks for imports in this order:
+`srotoc` ships its own copy of `sroto.ncl`, so `import "sroto.ncl"` needs no setup. Each `.ncl` file passed to `srotoc` is compiled separately, with imports looked up in this order:
 
 1. The directory of the importing file
 2. The current working directory
-3. The directory of each `.ncl` file passed to `srotoc`, and its parent
-4. The `sroto.ncl` built into `srotoc`
+3. The directory of the `.ncl` file being compiled, and its parent
+4. Directories in the `NICKEL_IMPORT_PATH` environment variable
+5. The `sroto.ncl` built into `srotoc`
+
+Errors raised inside the built-in copy show its path as `<embedded in srotoc>/sroto.ncl`.
 
 A `sroto.ncl` you keep in your project takes precedence over the built-in one, so delete stale copies when you upgrade `srotoc`. Running `nickel export` directly (outside `srotoc`) doesn't see the built-in copy; pass `--import-path` pointing at a checkout of sroto instead.
 
@@ -927,7 +930,7 @@ Nickel has strict syntax. Common issues:
 The Nickel frontend works by:
 
 1. Parsing `.ncl` files and evaluating them with the `nickel export --format json` command
-2. The `sroto.ncl` library constructs records that match the sroto IR JSON schema. It is embedded in `srotoc` and written to a temporary directory that is passed to `nickel` as the last `--import-path`
+2. The `sroto.ncl` library constructs records that match the sroto IR JSON schema. It is embedded in `srotoc` and written to a temporary directory that is appended to `NICKEL_IMPORT_PATH` for the `nickel` call
 3. The JSON IR is then processed identically to Jsonnet output
 4. The rest of the pipeline (IR → AST → .proto) is shared between frontends
 
