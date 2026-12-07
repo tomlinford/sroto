@@ -126,7 +126,7 @@ sroto.File "test.proto" "test" {
 				return
 			}
 			if !strings.Contains(strings.ToLower(msg), "import") &&
-			   !strings.Contains(strings.ToLower(msg), "not found") {
+				!strings.Contains(strings.ToLower(msg), "not found") {
 				t.Logf("error message may not mention import error: %v", msg)
 			}
 		} else {
@@ -162,7 +162,8 @@ sroto.File "test.proto" "test" {
 		t.Fatal(err)
 	}
 
-	// This should work because getNickelIRFileData adds parent directories to import path
+	// This works with no sroto.ncl beside the file: srotoc falls back to its
+	// embedded copy (see TestNickelEmbeddedLibrary).
 	outDir := t.TempDir()
 	sroto.RunSrotoc([]string{nickelFile, "--proto_out=" + outDir})
 
@@ -215,11 +216,11 @@ sroto.File "test.proto" "test" {
 	protoStr := string(protoContent)
 	// Check that reserved statements are present with specific patterns
 	expectedPatterns := []string{
-		"reserved",          // General reserved keyword
-		"DEPRECATED",        // Reserved name
-		"2",                 // Single field number
-		"10",                // Start of range
-		"20",                // End of range
+		"reserved",   // General reserved keyword
+		"DEPRECATED", // Reserved name
+		"2",          // Single field number
+		"10",         // Start of range
+		"20",         // End of range
 	}
 	for _, pattern := range expectedPatterns {
 		if !strings.Contains(protoStr, pattern) {
@@ -391,5 +392,88 @@ sroto.File "test.proto" "test" {
 		if !strings.Contains(protoStr, pattern) {
 			t.Errorf("generated proto missing expected pattern: %q", pattern)
 		}
+	}
+}
+
+func TestNickelEmbeddedLibrary(t *testing.T) {
+	// sroto.ncl is embedded in srotoc, so `import "sroto.ncl"` must work from
+	// a directory tree that has no copy of it anywhere on the import path.
+	if _, err := exec.LookPath("nickel"); err != nil {
+		t.Skip("nickel CLI not installed")
+	}
+
+	root := t.TempDir()
+	t.Chdir(root)
+	// Private TMPDIR so the cleanup check below can't see other processes'
+	// temp dirs (go test runs packages in parallel).
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	srcDir := filepath.Join("schemas", "nested")
+	if err := os.MkdirAll(srcDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	nickelFile := filepath.Join(srcDir, "embedded.ncl")
+	content := `let sroto = import "sroto.ncl" in
+
+sroto.File "embedded.proto" "embedded" {
+  TestMessage = sroto.Message {
+    id = sroto.Int64Field 1 [],
+  } [],
+} []
+`
+	if err := os.WriteFile(nickelFile, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	sroto.RunSrotoc([]string{nickelFile, "--proto_out=out"})
+
+	protoContent, err := os.ReadFile(filepath.Join("out", "embedded.proto"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(protoContent), "int64 id = 1;") {
+		t.Errorf("unexpected proto output:\n%s", protoContent)
+	}
+
+	// The embedded copy is written to a temp dir; make sure it's cleaned up.
+	leftovers, err := filepath.Glob(filepath.Join(tmp, "sroto-ncl-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range leftovers {
+		t.Errorf("embedded sroto.ncl temp dir not removed: %s", dir)
+	}
+}
+
+func TestNickelLocalLibraryTakesPrecedence(t *testing.T) {
+	// Like the Jsonnet importer, a sroto.ncl on the filesystem wins over the
+	// embedded copy, so projects can pin or patch their own version.
+	if _, err := exec.LookPath("nickel"); err != nil {
+		t.Skip("nickel CLI not installed")
+	}
+
+	dir := t.TempDir()
+	t.Chdir(dir)
+	localLib := `{
+  File = fun file_name file_package definitions file_options => {
+    name = "from_local_lib.proto",
+    package = file_package,
+  },
+}
+`
+	if err := os.WriteFile("sroto.ncl", []byte(localLib), 0644); err != nil {
+		t.Fatal(err)
+	}
+	content := `let sroto = import "sroto.ncl" in
+sroto.File "ignored.proto" "local" {} []
+`
+	if err := os.WriteFile("local.ncl", []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	sroto.RunSrotoc([]string{"local.ncl", "--proto_out=out"})
+
+	if _, err := os.Stat(filepath.Join("out", "from_local_lib.proto")); err != nil {
+		t.Errorf("local sroto.ncl was not used: %v", err)
 	}
 }

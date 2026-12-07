@@ -13,25 +13,35 @@ import (
 )
 
 func TestPopulateExamplesUpToDate(t *testing.T) {
-	// This is just to check that `go generate` has been run since files in README.md
-	// were updated.
-	fileData, err := os.ReadFile("../README.md")
-	if err != nil {
-		panic(err)
+	// This is just to check that `go generate` has been run since code blocks
+	// in README.md or NICKEL.md were updated. NICKEL.md's generated-output
+	// blocks aren't written by `go generate`, but are checked here as goldens.
+	sources := []struct {
+		doc     string
+		pattern string
+	}{
+		{"../README.md", "(?s)```[^\\n]+\\n// filename: ([^\\n]+)\n\n(([^`]|`[^`])+)```"},
+		{"../README.md", "(?s)```nickel\\n# filename: ([^\\n]+\\.ncl)\n\n(([^`]|`[^`])+)```"},
+		{"../NICKEL.md", "(?s)```nickel\\n# filename: ([^\\n]+\\.ncl)\n\n(([^`]|`[^`])+)```"},
+		{"../NICKEL.md", "(?s)```protobuf\\n// filename: ([^\\n]+\\.proto)\n\n(([^`]|`[^`])+)```"},
 	}
-	fileRegexp := regexp.MustCompile("(?s)```[^\\n]+\\n// filename: ([^\\n]+)\n\n(([^`]|`[^`])+)```")
-	for _, arr := range fileRegexp.FindAllSubmatch(fileData, -1) {
-		if b, err := os.ReadFile(string(arr[1])); err != nil {
-			t.Error(err)
-		} else if !bytes.Equal(b, arr[2]) {
-			t.Errorf(
-				"output for %q doesn't match\nwant: %q\ngot:  %q\n(re-run go generate)",
-				arr[1], arr[2], b)
+	for _, src := range sources {
+		fileData, err := os.ReadFile(src.doc)
+		if err != nil {
+			panic(err)
 		}
-		if f, err := os.Open(string(arr[1])); err != nil {
-			t.Error(err)
-		} else {
-			_ = f.Close()
+		matches := regexp.MustCompile(src.pattern).FindAllSubmatch(fileData, -1)
+		if len(matches) == 0 {
+			t.Errorf("no code blocks matched %q in %s", src.pattern, src.doc)
+		}
+		for _, arr := range matches {
+			if b, err := os.ReadFile(string(arr[1])); err != nil {
+				t.Error(err)
+			} else if !bytes.Equal(b, arr[2]) {
+				t.Errorf(
+					"%s: output for %q doesn't match\nwant: %q\ngot:  %q\n(re-run go generate)",
+					src.doc, arr[1], arr[2], b)
+			}
 		}
 	}
 }

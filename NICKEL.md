@@ -48,6 +48,8 @@ To use the Nickel frontend, you need:
 
 2. **Sroto**: The sroto toolchain (already installed if you're reading this)
 
+`sroto.ncl` is built into `srotoc`, so `import "sroto.ncl"` works from any `.ncl` file without copying the library into your project. sroto is tested against Nickel 1.14.
+
 ## Basic Usage
 
 ### Creating a Nickel Schema
@@ -59,15 +61,17 @@ let sroto = import "sroto.ncl" in
 
 sroto.File "my_service.proto" "mypackage" {
   MyMessage = sroto.Message {
-    id = sroto.Int64Field 1,
-    name = sroto.StringField 2,
-  },
+    id = sroto.Int64Field 1 [],
+    name = sroto.StringField 2 [],
+  } [],
 
   MyService = sroto.Service {
-    GetMessage = sroto.UnaryMethod "MyMessage" "MyMessage",
-  },
-}
+    GetMessage = sroto.UnaryMethod "MyMessage" "MyMessage" [],
+  } [],
+} []
 ```
+
+Every constructor ends with an options array. Pass `[]` when there are none (see [Options are required](#options-are-required)).
 
 ### Generating Proto Files
 
@@ -85,12 +89,26 @@ srotoc --proto_out=./gen schema1.ncl schema2.jsonnet
 
 ## API Reference
 
-The Nickel API closely mirrors the Jsonnet API. Here are the main functions:
+The Nickel API closely mirrors the Jsonnet API. Here are the main functions.
+
+### Options are required
+
+Every definition constructor (`File`, `Message`, `Field`, `RepeatedField` and the `*Field` helpers, `Enum`, `EnumValue`, `Oneof`, `Service`, `Method`, `UnaryMethod`) takes an array of options as its **last** argument. Nickel functions have no optional arguments, so pass `[]` when there are no options:
+
+```nickel
+sroto.File "example.proto" "example" {
+  MyMessage = sroto.Message {
+    id = sroto.StringField 1 [],
+  } [],
+} []
+```
+
+If you leave it off, the constructor returns a function instead of a record, and `srotoc` fails with `error: non serializable term` pointing into `sroto.ncl`. See [Adding Options](#adding-options) for what goes in the array.
 
 ### File Constructor
 
 ```nickel
-sroto.File : String -> String -> Record -> File
+sroto.File : String -> String -> Record -> Array -> File
 ```
 
 Creates a proto file definition.
@@ -99,70 +117,65 @@ Creates a proto file definition.
 - `name`: The output filename (e.g., `"example.proto"`)
 - `package`: The protobuf package name
 - `definitions`: A record containing messages, enums, services, and custom options
+- `options`: An array of file options (`[]` for none)
 
 **Example:**
 ```nickel
 sroto.File "example.proto" "myapp" {
-  MyMessage = sroto.Message { ... },
-  MyEnum = sroto.Enum { ... },
-}
+  MyMessage = sroto.Message { ... } [],
+  MyEnum = sroto.Enum { ... } [],
+} []
 ```
 
 ### Message Constructor
 
 ```nickel
-sroto.Message : Record -> Message
+sroto.Message : Record -> Array -> Message
 ```
 
-Creates a message definition. The record can contain fields, nested messages, enums, and oneofs.
+Creates a message definition. The record can contain fields, nested messages, enums, and oneofs. Anything else in the record is an error, so set `help` and `reserved` by merging them onto the result (see [Help Text](#help-text--comments) and [Reserved Fields](#reserved-fields)).
 
 **Example:**
 ```nickel
 MyMessage = sroto.Message {
-  id = sroto.Int64Field 1,
+  id = sroto.Int64Field 1 [],
   nested = sroto.Message {
-    value = sroto.StringField 1,
-  },
-  priority = sroto.Field "Priority" 2,
-}
+    value = sroto.StringField 1 [],
+  } [],
+  priority = sroto.Field "Priority" 2 [],
+} []
 ```
 
 ### Field Constructors
 
 Basic field constructor:
 ```nickel
-sroto.Field : (String | Type) -> Number -> Field
+sroto.Field : (String | Type) -> Number -> Array -> Field
 ```
 
-Convenience constructors for common types:
-- `sroto.StringField : Number -> Field`
-- `sroto.Int32Field : Number -> Field`
-- `sroto.Int64Field : Number -> Field`
-- `sroto.BoolField : Number -> Field`
-- `sroto.DoubleField : Number -> Field`
-- `sroto.FloatField : Number -> Field`
-- `sroto.BytesField : Number -> Field`
-- And more...
+Convenience constructors for every scalar type, each `Number -> Array -> Field`:
+`DoubleField`, `FloatField`, `Int32Field`, `Int64Field`, `Uint32Field`, `Uint64Field`, `Sint32Field`, `Sint64Field`, `Fixed32Field`, `Fixed64Field`, `Sfixed32Field`, `Sfixed64Field`, `BoolField`, `StringField`, `BytesField`.
 
 Repeated fields:
 ```nickel
-sroto.RepeatedField : (String | Type) -> Number -> Field
+sroto.RepeatedField : (String | Type) -> Number -> Array -> Field
 ```
 
 **Example:**
 ```nickel
 {
-  name = sroto.StringField 1,
-  count = sroto.Int32Field 2,
-  tags = sroto.RepeatedField "string" 3,
-  custom_type = sroto.Field "CustomMessage" 4,
+  name = sroto.StringField 1 [],
+  count = sroto.Int32Field 2 [],
+  tags = sroto.RepeatedField "string" 3 [],
+  custom_type = sroto.Field "CustomMessage" 4 [],
 }
 ```
 
 ### Enum Constructor
 
 ```nickel
-sroto.Enum : (Record | Array) -> Enum
+sroto.Enum : (Record | Array) -> Array -> Enum
+sroto.EnumValue : Number -> Array -> EnumValue
 ```
 
 Creates an enum. Can accept either a record (for named values) or an array (for explicit ordering).
@@ -173,16 +186,16 @@ Priority = sroto.Enum {
   LOW = 1,
   MEDIUM = 2,
   HIGH = 3,
-}
+} []
 ```
 
 **Array style:**
 ```nickel
 Priority = sroto.Enum [
-  sroto.EnumValue 3 & { name = "HIGH" },
-  sroto.EnumValue 2 & { name = "MEDIUM" },
-  sroto.EnumValue 1 & { name = "LOW" },
-]
+  sroto.EnumValue 3 [] & { name = "HIGH" },
+  sroto.EnumValue 2 [] & { name = "MEDIUM" },
+  sroto.EnumValue 1 [] & { name = "LOW" },
+] []
 ```
 
 **Note:** The enum value 0 will be auto-generated as `{ENUM_NAME}_UNSPECIFIED` if not provided.
@@ -190,7 +203,7 @@ Priority = sroto.Enum [
 ### Oneof Constructor
 
 ```nickel
-sroto.Oneof : Record -> Oneof
+sroto.Oneof : Record -> Array -> Oneof
 ```
 
 Creates a oneof field group.
@@ -198,15 +211,15 @@ Creates a oneof field group.
 **Example:**
 ```nickel
 importance = sroto.Oneof {
-  is_important = sroto.BoolField 2,
-  priority_level = sroto.Int32Field 3,
-}
+  is_important = sroto.BoolField 2 [],
+  priority_level = sroto.Int32Field 3 [],
+} []
 ```
 
 ### Service Constructor
 
 ```nickel
-sroto.Service : Record -> Service
+sroto.Service : Record -> Array -> Service
 ```
 
 Creates a gRPC service definition.
@@ -214,16 +227,16 @@ Creates a gRPC service definition.
 **Example:**
 ```nickel
 MyService = sroto.Service {
-  GetUser = sroto.UnaryMethod "GetUserRequest" "User",
-  StreamUsers = sroto.Method "Empty" "User" false true,
-}
+  GetUser = sroto.UnaryMethod "GetUserRequest" "User" [],
+  StreamUsers = sroto.Method "Empty" "User" false true [],
+} []
 ```
 
 ### Method Constructors
 
 ```nickel
-sroto.Method : Type -> Type -> Bool -> Bool -> Method
-sroto.UnaryMethod : Type -> Type -> Method
+sroto.Method : Type -> Type -> Bool -> Bool -> Array -> Method
+sroto.UnaryMethod : Type -> Type -> Array -> Method
 ```
 
 Create RPC methods. `UnaryMethod` is a convenience wrapper for non-streaming RPCs.
@@ -233,17 +246,26 @@ Create RPC methods. `UnaryMethod` is a convenience wrapper for non-streaming RPC
 - `output_type`: Output message type
 - `client_streaming`: Whether the client streams
 - `server_streaming`: Whether the server streams
+- `options`: An array of method options (`[]` for none)
+
+### Custom Option Constructors
+
+```nickel
+sroto.CustomFileOption : (String | Type) -> Number -> CustomOption
+```
+
+Declares a custom option (a protobuf `extend`). The same shape exists for `CustomMessageOption`, `CustomFieldOption`, `CustomOneofOption`, `CustomEnumOption`, `CustomEnumValueOption`, `CustomServiceOption` and `CustomMethodOption`. These are the only constructors without a trailing options array. See [Custom Options](#custom-options).
 
 ## Advanced Features
 
 ### Adding Options
 
-In Nickel's sroto implementation, options are added as an array parameter after the definition:
+Options go in the array that every constructor takes as its last argument:
 
 For message options:
 ```nickel
 MyMessage = sroto.Message {
-  id = sroto.StringField 1,
+  id = sroto.StringField 1 [],
 } [{
   type = { name = "deprecated" },
   path = "",
@@ -269,17 +291,16 @@ For field options, pass the options array directly to the field constructor:
 For file options:
 ```nickel
 sroto.File "example.proto" "example" {
-  MyMessage = sroto.Message { ... },
+  MyMessage = sroto.Message { ... } [],
 } [
+  # Built-in options can use a single key/value record
   { go_package = "github.com/example/mypackage" }
 ]
 ```
 
 ### Reserved Fields
 
-Nickel supports reserved field definitions using record fields within the message or enum definition.
-
-**Shorthand style (recommended):**
+Use a `reserved` array that mixes numbers, ranges, and names. For an enum it can go inside the record:
 
 ```nickel
 MyEnum = sroto.Enum {
@@ -292,25 +313,20 @@ MyEnum = sroto.Enum {
     [100, "max"],   # Range from 100 to max
     "DEPRECATED",   # Reserved name
   ],
-}
+} []
 ```
 
-**Explicit style:**
+For a message, merge it onto the result, since the message record only holds fields, nested types, and oneofs. This form also works for enums:
 
 ```nickel
-MyEnum = sroto.Enum {
-  LOW = 1,
-  HIGH = 3,
-  reserved_ranges = [
-    { start = 2, end = 2 },
-    { start = 10, end = 20 },
-    { start = 100, end = null },  # null means "max"
-  ],
-  reserved_names = ["DEPRECATED_VALUE"],
+MyMessage = sroto.Message {
+  id = sroto.Int64Field 1 [],
+} [] & {
+  reserved = [2, [10, 20], "old_name"],
 }
 ```
 
-The shorthand `reserved` field is automatically transformed into separate `reserved_ranges` and `reserved_names` during proto generation (not at Nickel evaluation time). Both styles work for enums and messages.
+`sroto.ncl` turns `reserved` into the IR's `reserved_ranges` and `reserved_names`. Setting `reserved_ranges` or `reserved_names` yourself has no effect, so always use `reserved`.
 
 ### Well-Known Types
 
@@ -318,10 +334,10 @@ Use the `WKT` record for Google's well-known types:
 
 ```nickel
 MyMessage = sroto.Message {
-  created_at = sroto.Field sroto.WKT.Timestamp 1,
-  metadata = sroto.Field sroto.WKT.Struct 2,
-  duration = sroto.Field sroto.WKT.Duration 3,
-}
+  created_at = sroto.Field sroto.WKT.Timestamp 1 [],
+  metadata = sroto.Field sroto.WKT.Struct 2 [],
+  duration = sroto.Field sroto.WKT.Duration 3 [],
+} []
 ```
 
 ### Custom Options
@@ -338,17 +354,18 @@ sroto.File "example.proto" "myapp" {
       path = "",
       value = "custom value",
     }],
-  },
+  } [],
 } []
 ```
 
 ### Help Text / Comments
 
-Add documentation comments using the `help` field within the message definition:
+Add documentation comments by merging a `help` field onto any definition:
 
 ```nickel
 MyMessage = sroto.Message {
-  id = sroto.Int64Field 1,
+  id = sroto.Int64Field 1 [] & { help = "The user's unique identifier." },
+} [] & {
   help = m%"
     MyMessage represents a user in the system.
 
@@ -357,7 +374,7 @@ MyMessage = sroto.Message {
 }
 ```
 
-Nickel's multiline strings (`m%"..."%`) are perfect for documentation. The `help` field can be added to messages, enums, fields, and other definitions.
+Nickel's multiline strings (`m%"..."%`) are perfect for documentation. `help` can be merged onto messages, enums, enum values, fields, oneofs, services, and methods. A record-style enum also accepts `help` inside its record; a message does not.
 
 ## Comparison with Jsonnet
 
@@ -415,13 +432,13 @@ let Timestamp = {
 
 sroto.File "import_example.proto" "import_example" {
   LogEntry = sroto.Message {
-    message = sroto.StringField 1,
-    priority = sroto.Field example.Priority 2,
-    created_at = sroto.Field Timestamp 3,
+    message = sroto.StringField 1 [],
+    priority = sroto.Field example.Priority 2 [],
+    created_at = sroto.Field Timestamp 3 [],
     # Well-known types (like Timestamp) are pre-defined in sroto.WKT,
     # so the above could be simplified by doing:
-    updated_at = sroto.Field sroto.WKT.Timestamp 4,
-  },
+    updated_at = sroto.Field sroto.WKT.Timestamp 4 [],
+  } [],
 } []
 ```
 
@@ -481,7 +498,7 @@ With sroto, create a reusable `UUIDField`:
 let sroto = import "sroto.ncl" in
 
 {
-  UUIDField = fun number => sroto.StringField number [
+  UUIDField | not_exported = fun number => sroto.StringField number [
     {
       # of course, can choose to just inline the "imports"
       type = {
@@ -540,17 +557,15 @@ sroto.File "options_example.proto" "example" {
   } [{
     type = openapiv2Annotation "schema",
     path = "example",
-    value = std.serialize 'Json {
-      id = "24508faf-20e3-46ca-8b09-d079b595ef0b",
-      referrer_user_id = "27fa4a4e-5650-484f-87f9-bd915889f92b",
-    },
+    # Use manually minified JSON to match Jsonnet's std.manifestJsonMinified output
+    value = "{\"id\":\"24508faf-20e3-46ca-8b09-d079b595ef0b\",\"referrer_user_id\":\"27fa4a4e-5650-484f-87f9-bd915889f92b\"}",
   }],
   GetUserRequest = sroto.Message {
     id = sroto.StringField 1 [{
       type = api_field_behavior,
       value = [sroto.EnumValueLiteral "REQUIRED"],
     }],
-  },
+  } [],
   UserService = sroto.Service {
     GetUser = sroto.UnaryMethod "GetUserRequest" "User" [{
       type = http_api,
@@ -562,7 +577,9 @@ sroto.File "options_example.proto" "example" {
     value = "UserService is for various operations on users.",
   }],
 } [
-  # Built-in options use simple key/value syntax
+  # if the option is a built-in, can just have an object with a single
+  # key/value pair, with they key being the name of the option and the
+  # value being the option value
   { go_package = "github.com/tomlinford/sroto/example/options_example" }
 ]
 ```
@@ -575,9 +592,21 @@ Create reusable custom field types by composing fields with options at multiple 
 # filename: composed_fields_example.ncl
 
 # Example demonstrating field composition with options at multiple levels
+#
+# This example shows how to create reusable custom field types by composing
+# fields with options. Each layer adds its own options while preserving options
+# from previous layers using the @ (array concatenation) operator.
+#
+# Key pattern: Each composed function accepts an 'opts' parameter that allows
+# callers to add additional options, which are concatenated with the function's
+# own options using the @ operator.
+
 let sroto = import "sroto.ncl" in
 
 # Layer 1: Base custom field with validation options
+# Creates a string field with configurable min/max length validation.
+# The 'opts' parameter allows callers to add additional options beyond
+# the length validation provided by this function.
 let StringFieldWithValidation = fun number min_length max_length opts =>
   sroto.StringField number ([{
     type = {
@@ -594,6 +623,8 @@ let StringFieldWithValidation = fun number min_length max_length opts =>
 in
 
 # Layer 2: UUID field built on validated string field
+# Composes StringFieldWithValidation with fixed length (36 chars) and adds
+# UUID format validation. Inherits the min/max length options from Layer 1.
 let UUIDField = fun number opts =>
   StringFieldWithValidation number 36 36 ([{
     type = {
@@ -607,6 +638,8 @@ let UUIDField = fun number opts =>
 in
 
 # Layer 3: Required UUID field built on UUID field
+# Composes UUIDField and adds the REQUIRED field behavior annotation.
+# Inherits both the length validation from Layer 1 and UUID validation from Layer 2.
 let RequiredUUIDField = fun number opts =>
   UUIDField number ([{
     type = {
@@ -632,7 +665,7 @@ sroto.File "composed_fields_example.proto" "composed_fields_example" {
 
 **Generated output:**
 ```protobuf
-# filename: composed_fields_example.proto
+// filename: composed_fields_example.proto
 
 // Generated by srotoc. DO NOT EDIT!
 
@@ -671,6 +704,11 @@ Options are accumulated in an array, processed by sroto in order. If multiple op
 
 **Example of option conflict:**
 ```nickel
+let rules = {
+  name = "rules",
+  filename = "validate/validate.proto",
+  package = "validate",
+} in
 # This field has conflicting min_len values
 let ConflictingField = fun number =>
   sroto.StringField number [
@@ -693,19 +731,19 @@ let sroto = import "sroto.ncl" in
 
 sroto.File "custom_options_example.proto" "custom_options_example" {
   SQLTableOptions = sroto.Message {
-    table_name = sroto.StringField 1,
-    table_tags = sroto.Field sroto.WKT.Struct 2,
-    table_bin_data = sroto.BytesField 3,
+    table_name = sroto.StringField 1 [],
+    table_tags = sroto.Field sroto.WKT.Struct 2 [],
+    table_bin_data = sroto.BytesField 3 [],
     # Obviously using StringValues doesn't really make sense for custom
     # options, but the example is here for illustrative purposes.
-    prev_table_name = sroto.Field sroto.WKT.StringValue 4,
-    next_table_name = sroto.Field sroto.WKT.StringValue 5,
-  },
+    prev_table_name = sroto.Field sroto.WKT.StringValue 4 [],
+    next_table_name = sroto.Field sroto.WKT.StringValue 5 [],
+  } [],
   sql_table = sroto.CustomMessageOption "SQLTableOptions" 6072,
   SQLType = sroto.Enum {
     BIGINT = 1,
     TEXT = 2,
-  },
+  } [],
   sql_type = sroto.CustomFieldOption "SQLType" 6073,
 } []
 ```
@@ -740,7 +778,7 @@ sroto.File "using_custom_options_example.proto" "using_custom_options_example" {
       next_table_name = null, # This entry will get omitted.
     },
   }],
-}
+} []
 ```
 
 **Generated output:**
@@ -816,8 +854,8 @@ let sroto = import "sroto.ncl" in
 std.array.map (fun x =>
   sroto.File "example_%{x}.proto" "example_%{x}" {
     "%{std.string.uppercase x}" = sroto.Message {
-      message = sroto.StringField 1,
-    },
+      message = sroto.StringField 1 [],
+    } [],
   } []
 ) ["a", "b"]
 ```
@@ -848,8 +886,10 @@ message B {
 
 See the `example/` directory for more complete examples:
 
-- `example/example.ncl` - Basic message, enum, and service definitions
+- `example/example.ncl` - Basic message, enum, and service definitions, plus help text and reserved fields
 - `example/options_example.ncl` - Custom options and well-known types
+
+The other `.ncl` files in `example/` are generated from the [Complete Examples](#complete-examples) above by `go generate ./example`, and the tests check that the two stay in sync.
 
 ## Troubleshooting
 
@@ -860,14 +900,20 @@ Install the Nickel CLI:
 cargo install nickel-lang-cli
 ```
 
+### "non serializable term" in sroto.ncl
+
+A constructor is missing its trailing options array, so Nickel tried to export a function. Add `[]` after the constructor's last argument. See [Options are required](#options-are-required).
+
 ### Import errors
 
-Make sure your import path is correct. Nickel resolves imports relative to the importing file:
-```nickel
-# If sroto.ncl is in the parent directory:
-let sroto = import "../sroto.ncl" in
-...
-```
+`srotoc` ships its own copy of `sroto.ncl`, so `import "sroto.ncl"` needs no setup. `srotoc` looks for imports in this order:
+
+1. The directory of the importing file
+2. The current working directory
+3. The directory of each `.ncl` file passed to `srotoc`, and its parent
+4. The `sroto.ncl` built into `srotoc`
+
+A `sroto.ncl` you keep in your project takes precedence over the built-in one, so delete stale copies when you upgrade `srotoc`. Running `nickel export` directly (outside `srotoc`) doesn't see the built-in copy; pass `--import-path` pointing at a checkout of sroto instead.
 
 ### Syntax errors
 
@@ -881,7 +927,7 @@ Nickel has strict syntax. Common issues:
 The Nickel frontend works by:
 
 1. Parsing `.ncl` files and evaluating them with the `nickel export --format json` command
-2. The `sroto.ncl` library constructs records that match the sroto IR JSON schema
+2. The `sroto.ncl` library constructs records that match the sroto IR JSON schema. It is embedded in `srotoc` and written to a temporary directory that is passed to `nickel` as the last `--import-path`
 3. The JSON IR is then processed identically to Jsonnet output
 4. The rest of the pipeline (IR → AST → .proto) is shared between frontends
 

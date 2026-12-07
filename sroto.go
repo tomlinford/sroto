@@ -20,6 +20,13 @@ import (
 //go:embed sroto.libsonnet
 var JsonnetSources embed.FS
 
+// NickelSources holds sroto.ncl so that `import "sroto.ncl"` works from any
+// .ncl file without a local copy, mirroring how JsonnetSources serves
+// sroto.libsonnet.
+//
+//go:embed sroto.ncl
+var NickelSources embed.FS
+
 func RunSrotoc(args []string) {
 	if len(args) == 0 {
 		printHelp()
@@ -192,16 +199,28 @@ func getNickelIRFileData(nickelFiles []string) map[string][]json.RawMessage {
 		return irFileData
 	}
 
+	// The nickel CLI only imports from the filesystem, so write the embedded
+	// library to a temp dir and put it last on the import path. A sroto.ncl
+	// next to the importing file or on an earlier import path still wins,
+	// matching the Jsonnet importer's filesystem-first behavior.
+	embeddedDir, err := writeEmbeddedNickelSources()
+	if err != nil {
+		panic(fmt.Sprintf("writing embedded sroto.ncl: %s", err))
+	}
+	defer func() { _ = os.RemoveAll(embeddedDir) }()
+
 	for _, nickelFile := range nickelFiles {
 		// Get the directory of the file to add as import path
 		fileDir := filepath.Dir(nickelFile)
 		parentDir := filepath.Join(fileDir, "..")
 
-		// Add import paths: current directory, parent directory, and current working directory
+		// Add import paths: current directory, the file's directory, its
+		// parent directory, and finally the embedded sroto.ncl.
 		cmd := exec.Command("nickel", "export",
 			"--import-path", ".",
 			"--import-path", fileDir,
 			"--import-path", parentDir,
+			"--import-path", embeddedDir,
 			"--format", "json",
 			nickelFile)
 		output, err := cmd.Output()
@@ -248,6 +267,24 @@ func getNickelIRFileData(nickelFiles []string) map[string][]json.RawMessage {
 	}
 
 	return irFileData
+}
+
+// writeEmbeddedNickelSources copies NickelSources into a new temp directory
+// and returns its path. The caller removes it.
+func writeEmbeddedNickelSources() (string, error) {
+	dir, err := os.MkdirTemp("", "sroto-ncl-")
+	if err != nil {
+		return "", err
+	}
+	b, err := NickelSources.ReadFile("sroto.ncl")
+	if err == nil {
+		err = os.WriteFile(filepath.Join(dir, "sroto.ncl"), b, 0644)
+	}
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	return dir, nil
 }
 
 //go:embed srotoc_help.txt
