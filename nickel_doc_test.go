@@ -34,8 +34,12 @@ func TestNickelDocSnippets(t *testing.T) {
 
 	ran := 0
 	for i, m := range blocks {
+		if isNonEvaluatedDocBlock(m[1]) {
+			continue
+		}
 		src, ok := wrapNickelSnippet(m[1])
 		if !ok {
+			t.Errorf("don't know how to evaluate this NICKEL.md block; teach wrapNickelSnippet its shape:\n%s", m[1])
 			continue
 		}
 		ran++
@@ -63,20 +67,25 @@ const docImport = "let sroto = import \"sroto.ncl\" in\n"
 var (
 	docFieldLine   = regexp.MustCompile(`(?m)^\w+ = sroto\.(\w*Field|Oneof) `)
 	docEllipsisRec = regexp.MustCompile(`\{ \.\.\. \}`)
+	docLetField    = regexp.MustCompile(`(?m)^let (\w+) = fun number =>`)
 )
 
+// isNonEvaluatedDocBlock reports whether a NICKEL.md block is deliberately
+// not evaluated by TestNickelDocSnippets.
+func isNonEvaluatedDocBlock(block string) bool {
+	s := strings.TrimSpace(block)
+	// Complete files are synced to example/ and covered by the example tests.
+	if strings.HasPrefix(s, "# filename:") {
+		return true
+	}
+	// Type signatures.
+	return strings.Contains(strings.SplitN(s, "\n", 2)[0], " : ")
+}
+
 // wrapNickelSnippet turns a NICKEL.md block into a complete .ncl file, or
-// reports false for blocks that aren't meant to evaluate on their own.
+// reports false if it doesn't recognize the block's shape.
 func wrapNickelSnippet(block string) (string, bool) {
 	s := strings.TrimSpace(block)
-	switch {
-	case strings.HasPrefix(s, "# filename:"):
-		// Synced to example/ and covered by the example tests.
-		return "", false
-	case strings.Contains(strings.SplitN(s, "\n", 2)[0], " : "):
-		// Type signature.
-		return "", false
-	}
 	s = docEllipsisRec.ReplaceAllString(s, "{}")
 	switch {
 	case strings.Contains(s, `import "sroto.ncl"`):
@@ -84,8 +93,14 @@ func wrapNickelSnippet(block string) (string, bool) {
 	case strings.HasPrefix(s, "sroto.File"):
 		return docImport + s, true
 	case strings.HasSuffix(s, "\nin"):
-		// A let-binding: check that it evaluates in front of a trivial file.
-		return docImport + s + "\nsroto.File \"doc.proto\" \"doc\" {} []", true
+		// Let-bindings. Lazy evaluation would never look at them in front of
+		// an unrelated file, so apply each `let Name = fun number =>` field
+		// constructor in a message.
+		fields := ""
+		for i, m := range docLetField.FindAllStringSubmatch(s, -1) {
+			fields += fmt.Sprintf("    f%d = %s %d,\n", i, m[1], i+1)
+		}
+		return docImport + s + "\nsroto.File \"doc.proto\" \"doc\" {\n  DocMessage = sroto.Message {\n" + fields + "  } [],\n} []", true
 	case strings.HasPrefix(s, "{"):
 		// A message body.
 		return docImport + "sroto.File \"doc.proto\" \"doc\" {\n  DocMessage = sroto.Message " + s + " [],\n} []", true

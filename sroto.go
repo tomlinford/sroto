@@ -200,33 +200,50 @@ func getNickelIRFileData(nickelFiles []string) map[string][]json.RawMessage {
 	}
 
 	// The nickel CLI only imports from the filesystem, so write the embedded
-	// library to a temp dir and put it last on the import path. A sroto.ncl
-	// next to the importing file or on an earlier import path still wins,
-	// matching the Jsonnet importer's filesystem-first behavior.
+	// library to a temp dir and give it the lowest import priority: nickel
+	// searches --import-path flags first and NICKEL_IMPORT_PATH entries
+	// after, so the dir goes at the end of NICKEL_IMPORT_PATH. A sroto.ncl
+	// next to the importing file, on an --import-path below, or on the user's
+	// own NICKEL_IMPORT_PATH still wins, matching the Jsonnet importer's
+	// filesystem-first behavior.
+	env := os.Environ()
 	embeddedDir, err := writeEmbeddedNickelSources()
 	if err != nil {
-		panic(fmt.Sprintf("writing embedded sroto.ncl: %s", err))
+		// Not fatal: a project with its own sroto.ncl doesn't need the
+		// embedded copy. If it does, nickel reports the missing import.
+		log.Printf("warning: embedded sroto.ncl unavailable: %s", err)
+	} else {
+		defer func() { _ = os.RemoveAll(embeddedDir) }()
+		importPath := embeddedDir
+		if existing := os.Getenv("NICKEL_IMPORT_PATH"); existing != "" {
+			importPath = existing + string(os.PathListSeparator) + embeddedDir
+		}
+		env = append(env, "NICKEL_IMPORT_PATH="+importPath)
 	}
-	defer func() { _ = os.RemoveAll(embeddedDir) }()
 
 	for _, nickelFile := range nickelFiles {
 		// Get the directory of the file to add as import path
 		fileDir := filepath.Dir(nickelFile)
 		parentDir := filepath.Join(fileDir, "..")
 
-		// Add import paths: current directory, the file's directory, its
-		// parent directory, and finally the embedded sroto.ncl.
+		// Import paths: current directory, the file's directory, and its
+		// parent directory. The embedded sroto.ncl comes last, via env.
 		cmd := exec.Command("nickel", "export",
 			"--import-path", ".",
 			"--import-path", fileDir,
 			"--import-path", parentDir,
-			"--import-path", embeddedDir,
 			"--format", "json",
 			nickelFile)
+		cmd.Env = env
 		output, err := cmd.Output()
 		if err != nil {
 			if exitErr, ok := err.(*exec.ExitError); ok {
-				panic(fmt.Sprintf("nickel export failed for %s: %s\n%s", nickelFile, err, string(exitErr.Stderr)))
+				stderr := string(exitErr.Stderr)
+				if embeddedDir != "" {
+					// The temp dir is gone by the time anyone reads this.
+					stderr = strings.ReplaceAll(stderr, embeddedDir, "<embedded in srotoc>")
+				}
+				panic(fmt.Sprintf("nickel export failed for %s: %s\n%s", nickelFile, err, stderr))
 			}
 			panic(fmt.Sprintf("nickel export failed for %s: %s", nickelFile, err))
 		}
