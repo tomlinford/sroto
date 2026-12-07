@@ -1,6 +1,3 @@
-# Example Nickel file for sroto - Improved version
-# This demonstrates the clean API with automatic name extraction
-
 let sroto = import "sroto.ncl" in
 
 sroto.File "example.proto" "example" {
